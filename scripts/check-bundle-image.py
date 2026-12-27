@@ -66,7 +66,18 @@ def check_after(work):
     aks_head = subprocess.check_output(['git', '-C', str(aks), 'rev-parse', 'HEAD'], text=True).strip()
     require(aks_head == os.environ['AKS_REV'], f'AKS HEAD mismatch: {aks_head}')
 
+    dwc3 = drivers / 'QcomDwc3'
+    require(dwc3.samefile('QcomDwc3'), 'Tree QcomDwc3 does not match checkout')
+    dwc3_head = subprocess.check_output(['git', '-C', str(dwc3), 'rev-parse', 'HEAD'], text=True).strip()
+    require(dwc3_head == os.environ['DWC3_REV'], f'DWC3 HEAD mismatch: {dwc3_head}')
+    dwc3_src = (dwc3 / 'QcomDwc3.cpp').read_text(encoding='utf-8', errors='replace')
+    require('QcomDwc3HostTracker gUsbHostTracker' in dwc3_src, 'Missing QcomDwc3 PR #7 host guard')
+
     iris = drivers / 'QcomIris'
+    require(iris.samefile('QcomIris'), 'Tree QcomIris does not match checkout')
+    iris_head = subprocess.check_output(['git', '-C', str(iris), 'rev-parse', 'HEAD'], text=True).strip()
+    require(manifest['revisions']['driver:QcomIris'] == iris_head,
+            f"Wrong Iris rev: {manifest['revisions']['driver:QcomIris']} != {iris_head}")
     require((iris / 'kernel/VtHevcCapabilities.h').is_file(), 'Missing QcomIris PR #8 header')
     vthost = (iris / 'kernel/VtHost.cpp').read_text(encoding='utf-8', errors='replace')
     require('vt %u idle close (replay %u)' in vthost, 'Missing QcomIris PR #6 fix')

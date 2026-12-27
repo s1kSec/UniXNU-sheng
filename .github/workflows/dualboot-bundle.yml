@@ -91,20 +91,20 @@ jobs:
 
       - name: Prepare QcomIris (main PR #4/#5 + PR #6 + PR #8) and QcomDwc3 (PR #7)
         run: |
-          rm -rf device/drivers/QcomIris
-          git clone --no-tags https://github.com/UniXNU/QcomIris.git device/drivers/QcomIris
-          git -C device/drivers/QcomIris config user.name 'ci-bundle'
-          git -C device/drivers/QcomIris config user.email 'ci-bundle@local'
-          git -C device/drivers/QcomIris fetch --no-tags origin refs/pull/6/head:refs/pr-6 refs/pull/8/head:refs/pr-8
-          git -C device/drivers/QcomIris checkout -B bundle "$IRIS_BASE"
-          git -C device/drivers/QcomIris cherry-pick "$(git -C device/drivers/QcomIris merge-base HEAD refs/pr-6)..refs/pr-6"
-          git -C device/drivers/QcomIris cherry-pick "$(git -C device/drivers/QcomIris merge-base HEAD refs/pr-8)..refs/pr-8"
-          git -C device/drivers/QcomIris log -n 5 --oneline
+          rm -rf QcomIris
+          git clone --no-tags https://github.com/UniXNU/QcomIris.git QcomIris
+          git -C QcomIris config user.name 'ci-bundle'
+          git -C QcomIris config user.email 'ci-bundle@local'
+          git -C QcomIris fetch --no-tags origin refs/pull/6/head:refs/pr-6 refs/pull/8/head:refs/pr-8
+          git -C QcomIris checkout -B bundle "$IRIS_BASE"
+          git -C QcomIris cherry-pick "$(git -C QcomIris merge-base HEAD refs/pr-6)..refs/pr-6"
+          git -C QcomIris cherry-pick "$(git -C QcomIris merge-base HEAD refs/pr-8)..refs/pr-8"
+          git -C QcomIris log -n 5 --oneline
 
-          rm -rf device/drivers/QcomDwc3
-          git clone --no-tags https://github.com/UniXNU/QcomDwc3.git device/drivers/QcomDwc3
-          git -C device/drivers/QcomDwc3 checkout --detach "$DWC3_REV"
-          test "$(git -C device/drivers/QcomDwc3 rev-parse HEAD)" = "$DWC3_REV"
+          rm -rf QcomDwc3
+          git clone --no-tags https://github.com/UniXNU/QcomDwc3.git QcomDwc3
+          git -C QcomDwc3 checkout --detach "$DWC3_REV"
+          test "$(git -C QcomDwc3 rev-parse HEAD)" = "$DWC3_REV"
 
       - name: select Xcode
         run: |
@@ -184,8 +184,8 @@ jobs:
           scripts/package.sh --os macos --page-size 16k --ram 12gb --gpu-backend native \
             --unixnu ../UniXNU --uefi ../uefi-sheng -- \
             --local-module "driver:AppleKeyStoreState=$GITHUB_WORKSPACE/AppleKeyStoreState" \
-            --local-module "driver:QcomIris=$GITHUB_WORKSPACE/device/drivers/QcomIris" \
-            --local-module "driver:QcomDwc3=$GITHUB_WORKSPACE/device/drivers/QcomDwc3" \
+            --local-module "driver:QcomIris=$GITHUB_WORKSPACE/QcomIris" \
+            --local-module "driver:QcomDwc3=$GITHUB_WORKSPACE/QcomDwc3" \
             --data-ramdisk "$GITHUB_WORKSPACE/original/seed/data.dbr"
 
       - name: Verify built drivers, Data UUID, unixnu dual-boot, and image hashes
