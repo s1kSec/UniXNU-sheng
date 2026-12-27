@@ -224,8 +224,8 @@ for marker in ('ShengExternalDisplay.cpp', '__ZTV20ShengExternalDisplay', '__GLO
 ufs_path = ROOT / 'drivers/ShengUfs/NativeUfs.cpp'
 if ufs_path.is_file():
     ufs_src = ufs_path.read_text()
-    if 'kDpuSlots = 8' not in ufs_src:
-        raise SystemExit('FAIL: ShengUfs NativeUfs.cpp missing kDpuSlots = 8')
+    if 'kDpuSlots = 8' not in ufs_src and 'kDpuSlots = kDpuSmmuSlots' not in ufs_src:
+        raise SystemExit('FAIL: ShengUfs NativeUfs.cpp missing kDpuSlots = 8/kDpuSmmuSlots')
 
 bde_src = (PACKAGE / 'BootDiagExport.c').read_text()
 for marker in ('unixnu_dp_status', 'unixnu_dp_ctrl', 'd_dp_status[] BDE_DC', 'd_dp_ctrl[] BDE_DC'):
