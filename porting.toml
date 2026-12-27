@@ -1734,6 +1734,11 @@ next_action = ["Measure PD/PPS and MiPPS input power, both charge pumps and batt
 
 [[area.evidence]]
 kind = "source"
+reference = ".github/workflows/login-test.yml"
+result = "The macOS dual-boot test workflow selects AppleKeyStoreState f8e849a from PR 10 for login. It reuses the original seed and existing Data identity, omits the install entry and checks the resolved driver and partition. No device verification is claimed. The old driver cannot read newly written version 2 keychain items."
+
+[[area.evidence]]
+kind = "source"
 reference = "https://github.com/rponeawa/UniXNU-sheng/blob/4aac3f6d8eda279a9a24a135f4aa47ffcc13c10a/package/linux-log/charge.cpp"
 result = "Before loading ADSP, the charge reader resolves the active device tree's SDAM reboot-reason cell, writes bootloader value 2 to bits 7:1 at offset 0x48 with bit 0 preserved, and verifies readback. A failed check runs rebootbl. The image selects panic=5 and qcom_scm.download_mode=off."
 
