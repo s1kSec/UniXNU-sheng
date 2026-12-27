@@ -1,0 +1,202 @@
+name: Sheng dual-boot v1.0.1 PR bundle
+on:
+  push:
+    branches: [feat/sheng-dualboot-v101-bundle-20261227]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: sheng-dualboot-bundle
+  cancel-in-progress: false
+
+jobs:
+  build-12gb-bundle:
+    if: github.repository == 's1kSec/UniXNU-sheng'
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      BASE_RUN: '52076895993'
+      CORE_REV: e839161d2405ef2fcb4bea26ba72e6203aabc1bf
+      NATIVEMETAL_BASE: 6e484f522ef620d1fa93a58a32f3f27ea054b43e
+      UEFI_REV: f8cd5789f33614fabee0901fbb512b050efbaa58
+      AKS_REV: 92c5580977106e923b4ba6cf4b9c48564b2f57b7
+      IRIS_BASE: 3944d594347d39c4723e6fb41ac37018483e13e5
+      DWC3_REV: 7a21e1b48442ff8db3d055eef04764955649837f
+      WORK_DIR: UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: installation-seed-macos-16k
+          path: original/seed
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
+
+      - name: Verify existing dual-boot installation seed
+        run: python3 device/scripts/check-bundle-image.py before
+
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ env.CORE_REV }}
+          path: UniXNU
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/NativeMetal
+          ref: ${{ env.NATIVEMETAL_BASE }}
+          path: NativeMetal
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Apply NativeMetal PRs #117, #138, #118
+        working-directory: NativeMetal
+        run: |
+          git config user.name 'ci-bundle'
+          git config user.email 'ci-bundle@local'
+          git fetch --no-tags origin refs/pull/117/head:refs/pr-117 refs/pull/118/head:refs/pr-118 refs/pull/138/head:refs/pr-138
+          git cherry-pick "$(git merge-base HEAD refs/pr-117)..refs/pr-117"
+          git cherry-pick "$(git merge-base HEAD refs/pr-138)..refs/pr-138"
+          # PR #118 code merges cleanly; keep mainline runtime test file if only the test conflicts.
+          if ! git cherry-pick "$(git merge-base HEAD refs/pr-118)..refs/pr-118"; then
+            git checkout HEAD -- objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm
+            git add objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+            git -c core.editor=true cherry-pick --continue
+          fi
+          git log -n 6 --oneline
+
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/uefi-sheng
+          ref: ${{ env.UEFI_REV }}
+          path: uefi-sheng
+          persist-credentials: false
+
+      - name: Select AppleKeyStoreState PR #10 (92c5580)
+        run: |
+          git init -q AppleKeyStoreState
+          git -C AppleKeyStoreState remote add origin https://github.com/UniXNU/AppleKeyStoreState.git
+          git -C AppleKeyStoreState fetch --no-tags origin refs/pull/10/head
+          git -C AppleKeyStoreState checkout --detach "$AKS_REV"
+          test "$(git -C AppleKeyStoreState rev-parse HEAD)" = "$AKS_REV"
+
+      - name: Prepare QcomIris (main PR #4/#5 + PR #6 + PR #8) and QcomDwc3 (PR #7)
+        run: |
+          rm -rf device/drivers/QcomIris
+          git clone --no-tags https://github.com/UniXNU/QcomIris.git device/drivers/QcomIris
+          git -C device/drivers/QcomIris config user.name 'ci-bundle'
+          git -C device/drivers/QcomIris config user.email 'ci-bundle@local'
+          git -C device/drivers/QcomIris fetch --no-tags origin refs/pull/6/head:refs/pr-6 refs/pull/8/head:refs/pr-8
+          git -C device/drivers/QcomIris checkout -B bundle "$IRIS_BASE"
+          git -C device/drivers/QcomIris cherry-pick "$(git -C device/drivers/QcomIris merge-base HEAD refs/pr-6)..refs/pr-6"
+          git -C device/drivers/QcomIris cherry-pick "$(git -C device/drivers/QcomIris merge-base HEAD refs/pr-8)..refs/pr-8"
+          git -C device/drivers/QcomIris log -n 5 --oneline
+
+          rm -rf device/drivers/QcomDwc3
+          git clone --no-tags https://github.com/UniXNU/QcomDwc3.git device/drivers/QcomDwc3
+          git -C device/drivers/QcomDwc3 checkout --detach "$DWC3_REV"
+          test "$(git -C device/drivers/QcomDwc3 rev-parse HEAD)" = "$DWC3_REV"
+
+      - name: select Xcode
+        run: |
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found under /Applications" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Run sheng host tests (DP, WN8030, PanelRate)
+        working-directory: device
+        run: |
+          python3 scripts/check-sheng-dp-host.py
+          python3 scripts/check-wn8030-host.py
+          python3 scripts/check-panel-rate-host.py
+
+      - name: tools
+        run: |
+          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
+          LLVM_PREFIX=$(brew --prefix llvm)
+          LLD_PREFIX=$(brew --prefix lld)
+          BISON_PREFIX=$(brew --prefix bison)
+          {
+            echo "$HOME/.cargo/bin"
+            echo "$BISON_PREFIX/bin"
+          } >> "$GITHUB_PATH"
+          TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
+          mkdir -p "$TOOLCHAIN_DIR"
+          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
+          done
+          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
+          echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+          echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+
+          RUST_CHANNEL="stable"
+          if [ -f "NativeMetal/rust-toolchain.toml" ]; then
+            PARSED=$(python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
+          print(tc.get('channel', 'stable'))
+          PY
+            )
+            [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
+          fi
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+          rustup default "$RUST_CHANNEL"
+
+          ok=1
+          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
+                   mformat mcopy ipsw unifdef zstd; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
+          done
+          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing LLVM tool: $t"; ok=0; }
+          done
+          [ "$ok" = 1 ]
+
+      - name: Build 12 GB dual-boot image with v1.0.1 + PR bundle
+        working-directory: device
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          scripts/package.sh --os macos --page-size 16k --ram 12gb --gpu-backend native \
+            --unixnu ../UniXNU --uefi ../uefi-sheng -- \
+            --local-module "driver:AppleKeyStoreState=$GITHUB_WORKSPACE/AppleKeyStoreState" \
+            --local-module "driver:QcomIris=$GITHUB_WORKSPACE/device/drivers/QcomIris" \
+            --local-module "driver:QcomDwc3=$GITHUB_WORKSPACE/device/drivers/QcomDwc3" \
+            --data-ramdisk "$GITHUB_WORKSPACE/original/seed/data.dbr"
+
+      - name: Verify built drivers, Data UUID, unixnu dual-boot, and image hashes
+        run: python3 device/scripts/check-bundle-image.py after
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sheng-dualboot-bundle-12gb
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            ${{ env.WORK_DIR }}/payload/payload.img
+            ${{ env.WORK_DIR }}/boot/boot-12gb.img
+            ${{ env.WORK_DIR }}/package.manifest.json

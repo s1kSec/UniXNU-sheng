@@ -87,14 +87,14 @@ enum {
   kSsid = 1, kAuthType = 2, kCipherKey = 3, kChannel = 4, kPowerSave = 5, kTxPower = 7, kRate = 8, kBssid = 9, kScanReq = 10, kScanResult = 11,
   kCardCaps = 12, kState = 13, kPhyMode = 14, kOpMode = 15, kRssi = 16, kNoise = 17, kPower = 19, kAssociate = 20, kAssociateResult = 21,
   kDisassociate = 22, kSupportedChannels = 27, kLocale = 28, kDeauth = 29, kDriverVersion = 43, kHardwareVersion = 44, kCountryCode = 51,
-  kRadioInfo = 54, kMcs = 57, kScanReqMultiple = 86, kScanCacheClear = 90, kCurrentNetwork = 103, kChannelsInfo = 207, kHwSupportedChannels = 254,
+  kRadioInfo = 54, kMcs = 57, kScanReqMultiple = 86, kScanCacheClear = 90, kCurrentNetwork = 103, kRssiBounds = 106, kChannelsInfo = 207, kHwSupportedChannels = 254,
   kAbortScan = 382, kVirtualIfState = 503, kDeviceTypeInDhcpAllow = 552, kProtocolCleanupComplete = 560, kConnectionId = 563,
 };
 // The scan request's type field (offset 0x34): 3 asks for the results already held; the framework reads them at once, without waiting
 // for the scan-done event.
 enum { kScanTypeCached = 3 };
 // events
-enum { kEvPowerChanged = 1, kEvSsidChanged = 2, kEvBssidChanged = 3, kEvLinkChanged = 4, kEvAssocDone = 9, kEvScanDone = 10 };
+enum { kEvPowerChanged = 1, kEvSsidChanged = 2, kEvBssidChanged = 3, kEvLinkChanged = 4, kEvAssocDone = 9, kEvScanDone = 10, kEvScanCacheUpdated = 15 };
 // results of an association, as the framework numbers them
 enum { kAssocPending = 0, kAssocOk = 1, kAssocFailed = 2, kAssocTimeout = 9, kAssocBadKey = 21 };
 
@@ -199,7 +199,7 @@ void post_event(uint32_t code, const void *payload, size_t length) {
   msg.dv[0].data_length = sizeof name; msg.dv[0].data_ptr = name;
   msg.dv[1].data_length = static_cast<uint32_t>(length); msg.dv[1].data_ptr = const_cast<void *>(payload);
   const int error = sheng_kev_post(&msg);
-  if (code != kEvScanDone || error) log(6, "wifi-net: event %u bytes %u -> %d", code, static_cast<unsigned>(length), error);
+  if ((code != kEvScanDone && code != kEvScanCacheUpdated) || error) log(6, "wifi-net: event %u bytes %u -> %d", code, static_cast<unsigned>(length), error);
 }
 // link state for the network configuration: the interface's flags and the stack's own link events
 void post_link(bool up) {
@@ -876,6 +876,9 @@ int apple80211(bool set, apple80211req &rq) {
   case kRate: return answer_value(rq, st.state == NW_STA_UP ? st.tx_rate_100kbps / 10 : 0);
   case kMcs: return answer_value(rq, st.state == NW_STA_UP ? st.mcs : 0);
   case kTxPower: return answer_value(rq, 15);
+  // {version, minimum, maximum, auto-join threshold} in dBm. Unanswered, the wireless daemon keeps 7 as the threshold and turns down every
+  // known network as below the minimum RSSI; -80 is CoreWiFi's own floor for discovering known networks.
+  case kRssiBounds: w[0] = 1; w[1] = static_cast<uint32_t>(-100); w[2] = 0; w[3] = static_cast<uint32_t>(-80); return copy_out(rq, w, 16);
   case kDriverVersion: case kHardwareVersion: { const char *v = type == kDriverVersion ? "nativewifi 1" : "WCN7850"; strlcpy(reinterpret_cast<char *>(out.raw), v, 256); return copy_out(rq, out.raw, 256); }
   case kCountryCode: { char cc[3]; country(cc); return answer_bytes(rq, cc, 3); }   // the two letters and a NUL (the daemon asks with a 3-byte buffer)
   case kAssociateResult: return answer_value(rq, static_cast<uint32_t>(gAssocResult));
@@ -888,7 +891,7 @@ int apple80211(bool set, apple80211req &rq) {
     // A held network that has not been heard for a minute is passed over (WifiScanPolicy.h).
     nw_bss_info b; const int count = nw_wifi_bss_count();
     do {
-      if (gScanCursor >= static_cast<unsigned>(count) || nw_wifi_bss_get(static_cast<int>(gScanCursor), &b)) { gScanCursor = 0; return EIO; }   // after the last record
+      if (gScanCursor >= static_cast<unsigned>(count) || nw_wifi_bss_get(static_cast<int>(gScanCursor), &b)) { const bool hadResults = gScanCursor > 0; gScanCursor = 0; if (hadResults) post_event(kEvScanCacheUpdated, nullptr, 0); return EIO; }   // after the last record
       gScanCursor++;
     } while (sheng_wifi_held_stale(b.age_ms));
     fill_result(out.res, b, rq.req_len);

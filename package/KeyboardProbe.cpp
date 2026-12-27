@@ -54,6 +54,7 @@ extern "C" void sheng_keyboard_cover_static_init(void) __asm__("__GLOBAL__sub_I_
 extern "C" IOService *sheng_keyboard_cover_allocate(void);
 extern "C" void sheng_keyboard_cover_input(IOService *, const uint8_t *, uint32_t);
 extern "C" void sheng_keyboard_cover_enable(IOService *, bool);
+extern "C" void sheng_keyboard_cover_attached(IOService *, bool);
 extern "C" void sheng_keyboard_cover_tick(IOService *);
 extern "C" void sheng_keyboard_cover_output_sink(void (*)(void *, uint8_t), void *);
 extern "C" void sheng_battery_keyboard_attached(int) __attribute__((weak_import));
@@ -582,6 +583,7 @@ void attachCover() {
     kb->service.statePending = true;
     if (!kb->hid) kb->hid = createHid();
     if (kb->hid) sheng_keyboard_cover_enable(kb->hid, kb->inputEnabled);
+    if (kb->hid) sheng_keyboard_cover_attached(kb->hid, true);
     else bump(8, 1 << 24);
     kb->service.keepalive = now;
     if (sheng_battery_keyboard_attached) sheng_battery_keyboard_attached(1);
@@ -597,6 +599,7 @@ void detachCover() {
     endRound("detach");               // a token still owed to the round is dropped when it comes
     releaseInputs();
     if (kb->hid) sheng_keyboard_cover_enable(kb->hid, false);
+    if (kb->hid) sheng_keyboard_cover_attached(kb->hid, false);
     if (sheng_battery_keyboard_attached) sheng_battery_keyboard_attached(0);
     // Keep kb->hid persistent across cover detach/re-attach so WindowServer/systemsettingsagent never churns.
     native_keyboard_stats[8] = native_keyboard_stats[8] & ~0xff;
@@ -635,6 +638,7 @@ void resumeCover() {
     kb->service.statePending = true;
     kb->service.keepalive = now;
     if (kb->hid) sheng_keyboard_cover_enable(kb->hid, kb->inputEnabled);
+    if (kb->hid) sheng_keyboard_cover_attached(kb->hid, true);
     if (sheng_battery_keyboard_attached) sheng_battery_keyboard_attached(1);
     native_keyboard_stats[8] = native_keyboard_stats[8] & ~2;
 }
@@ -887,9 +891,15 @@ bool handleFrame() {
     switch (kind) {
     case Wn8030Keyboard: case Wn8030Consumer: case Wn8030Touchpad:
         if (kb->hid && kb->inputEnabled && !screenExplicitlyBlanked()) {
+            uint8_t keyboard[WN8030_KEYBOARD_REPORT];
             uint8_t touchpad[WN8030_TOUCHPAD_REPORT];
-            if (f.kind == Wn8030Keyboard && wn8030_is_typing_key(f.report)) {
-                kb->lastTypingKeyMs = now64;
+            const uint8_t *report = f.report;
+            if (f.kind == Wn8030Keyboard) {
+                wn8030_keyboard_report(f.report, keyboard);
+                report = keyboard;
+                if (wn8030_is_typing_key(keyboard)) {
+                    kb->lastTypingKeyMs = now64;
+                }
             }
             if (f.kind == Wn8030Touchpad) {
                 for (uint32_t i = 0; i < WN8030_TOUCHPAD_FINGERS; ++i) {
@@ -910,6 +920,7 @@ bool handleFrame() {
                 }
                 bump(16, (int32_t)wn8030_touchpad_report(f.report, touchpad));
                 wn8030_keep_lone_contact = savedLone;
+                report = touchpad;
             }
             bool activeCover = (f.kind != Wn8030Touchpad) || (touchpad[1] != 0);
             if (!activeCover) {
@@ -926,7 +937,7 @@ bool handleFrame() {
                 }
                 tickleUserActivity(now64);
             }
-            sheng_keyboard_cover_input(kb->hid, f.kind == Wn8030Touchpad ? touchpad : f.report, f.length);
+            sheng_keyboard_cover_input(kb->hid, report, f.length);
             bump(7, f.kind == Wn8030Keyboard ? 1 : f.kind == Wn8030Consumer ? 0x100 : 0x10000);
         }
         break;
@@ -1257,6 +1268,13 @@ extern "C" void sheng_keyboard_probe(void) {
     PE_parse_boot_argn("keyboard-khz", &khz, sizeof khz);
     uint32_t lone = 1;
     if (PE_parse_boot_argn("keyboard-lone", &lone, sizeof lone)) wn8030_keep_lone_contact = lone == 1;
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+    uint32_t macLayout = 1;
+#else
+    uint32_t macLayout = 0;
+#endif
+    PE_parse_boot_argn("keyboard-mac-layout", &macLayout, sizeof macLayout);
+    wn8030_mac_layout = macLayout != 0;
     const bool hasBlArg = PE_parse_boot_argn("keyboard-backlight", &backlight, sizeof backlight);
     unsigned auth = 1;   // keyboard-auth=0: authentication requests stay unanswered (the devauth service does not start either)
     PE_parse_boot_argn("keyboard-auth", &auth, sizeof auth);
