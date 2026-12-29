@@ -57,26 +57,34 @@ else:
 DUAL_UFS_PY
 
 # Companion submodule PRs required by PR #318 (Xiaomi Focus Pen M80p), pinned by exact SHA.
+# Overlay PR files onto the working tree while keeping HEAD at the superproject's committed
+# base commit so UniXNU's `update_submodules()` sees modified tracked files (`git diff --quiet
+# HEAD --` != 0) and skips reverting these submodules back to the old base commits.
 apply_pr_submodule() {
-  local sub="$1" url="$2" ref="$3" expected_sha="$4"
+  local sub="$1" url="$2" ref="$3" expected_sha="$4" marker="$5"
   local dir="$DEVICE/$sub"
   [ -d "$dir" ] || { echo "pen-pr318: missing submodule $dir" >&2; exit 1; }
-  local cur
-  cur=$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)
-  if [ "$cur" != "$expected_sha" ]; then
-    git -C "$dir" fetch --depth 1 "$url" "$ref"
-    local got
-    got=$(git -C "$dir" rev-parse FETCH_HEAD)
-    if [ "$got" != "$expected_sha" ]; then
-      echo "pen-pr318: $sub $ref SHA mismatch (got $got, expected $expected_sha)" >&2
-      exit 1
-    fi
-    git -C "$dir" checkout --detach "$expected_sha"
+  git -C "$dir" fetch --depth 1 "$url" "$ref"
+  local got
+  got=$(git -C "$dir" rev-parse FETCH_HEAD)
+  if [ "$got" != "$expected_sha" ]; then
+    echo "pen-pr318: $sub $ref SHA mismatch (got $got, expected $expected_sha)" >&2
+    exit 1
   fi
-  echo "pen-pr318: $sub at verified commit $expected_sha"
+  git -C "$dir" checkout "$expected_sha" -- .
+  git -C "$dir" reset --mixed -q HEAD
+  if [ ! -f "$dir/$marker" ]; then
+    echo "pen-pr318: expected file $dir/$marker missing after overlay" >&2
+    exit 1
+  fi
+  if git -C "$dir" diff --quiet HEAD --; then
+    echo "pen-pr318: $sub working tree unexpectedly clean vs HEAD (unixnu deps would revert it)" >&2
+    exit 1
+  fi
+  echo "pen-pr318: $sub overlaid with verified commit $expected_sha (dirty vs HEAD preserved)"
 }
-apply_pr_submodule "drivers/ShengNovatekTouch" "https://github.com/UniXNU/ShengNovatekTouch.git" "pull/9/head" "260c7607449c37d1c4d547b00e4b6f1500884f7b"
-apply_pr_submodule "drivers/ShengHidInput" "https://github.com/UniXNU/ShengHidInput.git" "pull/12/head" "49c3721bbc16a0fb918a25bafc797067727f6507"
+apply_pr_submodule "drivers/ShengNovatekTouch" "https://github.com/UniXNU/ShengNovatekTouch.git" "pull/9/head" "260c7607449c37d1c4d547b00e4b6f1500884f7b" "NvtProtocol.h"
+apply_pr_submodule "drivers/ShengHidInput" "https://github.com/UniXNU/ShengHidInput.git" "pull/12/head" "49c3721bbc16a0fb918a25bafc797067727f6507" "PenBlePressure.h"
 
 OS_RAW=""
 UNIXNU_ARG="${UNIXNU_ROOT:-}"
