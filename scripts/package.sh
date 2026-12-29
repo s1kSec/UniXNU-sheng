@@ -33,6 +33,51 @@ EOF
 }
 
 DEVICE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
+# Dual-boot patch: make ShengUfs look up the carved unixnu GPT partition (idempotent).
+ROOT_LAYOUT="$DEVICE/drivers/ShengUfs/RootLayout.h"
+if [ ! -f "$ROOT_LAYOUT" ]; then
+  echo "dual-boot patch: missing $ROOT_LAYOUT" >&2
+  exit 1
+fi
+python3 - "$ROOT_LAYOUT" <<'DUAL_UFS_PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+s = p.read_text(encoding='utf-8')
+old = 'static const char wanted[] = "userdata";'
+new = 'static const char wanted[] = "unixnu";'
+if new in s:
+    print('dual-boot patch: ShengUfs RootLayout already targets unixnu')
+elif old in s:
+    p.write_text(s.replace(old, new, 1), encoding='utf-8')
+    print('dual-boot patch: ShengUfs RootLayout patched to target unixnu')
+else:
+    raise SystemExit('dual-boot patch: expected RootLayout.h anchor not found')
+DUAL_UFS_PY
+
+# Companion submodule PRs required by PR #318 (Xiaomi Focus Pen M80p), pinned by exact SHA.
+apply_pr_submodule() {
+  local sub="$1" url="$2" ref="$3" expected_sha="$4"
+  local dir="$DEVICE/$sub"
+  [ -d "$dir" ] || { echo "pen-pr318: missing submodule $dir" >&2; exit 1; }
+  local cur
+  cur=$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)
+  if [ "$cur" != "$expected_sha" ]; then
+    git -C "$dir" fetch --depth 1 "$url" "$ref"
+    local got
+    got=$(git -C "$dir" rev-parse FETCH_HEAD)
+    if [ "$got" != "$expected_sha" ]; then
+      echo "pen-pr318: $sub $ref SHA mismatch (got $got, expected $expected_sha)" >&2
+      exit 1
+    fi
+    git -C "$dir" checkout --detach "$expected_sha"
+  fi
+  echo "pen-pr318: $sub at verified commit $expected_sha"
+}
+apply_pr_submodule "drivers/ShengNovatekTouch" "https://github.com/UniXNU/ShengNovatekTouch.git" "pull/9/head" "260c7607449c37d1c4d547b00e4b6f1500884f7b"
+apply_pr_submodule "drivers/ShengHidInput" "https://github.com/UniXNU/ShengHidInput.git" "pull/12/head" "49c3721bbc16a0fb918a25bafc797067727f6507"
+
 OS_RAW=""
 UNIXNU_ARG="${UNIXNU_ROOT:-}"
 PAGE_SIZE_RAW=""
